@@ -2435,7 +2435,6 @@ h2 {
   background: var(--warn);
 }
 
-.target-main,
 .target-address,
 .target-note {
   min-width: 0;
@@ -2445,8 +2444,13 @@ h2 {
 }
 
 .target-main {
+  min-width: 0;
   font-size: 12px;
   font-weight: 800;
+}
+
+.target-name {
+  overflow-wrap: anywhere;
 }
 
 .target-sub {
@@ -2849,7 +2853,7 @@ function renderTarget(target, retainResults) {
   row.innerHTML = `
     <div class="state-rail" aria-hidden="true"></div>
     <div class="target-main">
-      <div>${escapeHtml(target.name)}</div>
+      <div class="target-name">${escapeHtml(target.name)}</div>
       <div class="target-sub">${escapeHtml(statusLabel)}</div>
     </div>
     <div class="target-address">${escapeHtml(target.address)}</div>
