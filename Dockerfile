@@ -24,6 +24,7 @@ RUN apt-get update \
         iproute2 \
         iputils-ping \
         openssh-client \
+        tini \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml uv.lock ./
@@ -36,5 +37,5 @@ RUN chmod +x /app/bin/deadmon /app/bin/deadmon-convert-config /app/bin/snmpping
 RUN uv sync --frozen --no-dev
 EXPOSE 8000
 
-ENTRYPOINT ["/app/.venv/bin/deadmon"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/.venv/bin/deadmon"]
 CMD ["--host", "0.0.0.0", "--port", "8000"]

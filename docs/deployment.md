@@ -16,7 +16,8 @@ operation, and the host permissions required by the supported probe types.
   - `hping3` only if a TCP target is configured with `method: hping3`.
 
 The Docker image installs the common system tools used by the app: `ping`,
-`hping3`, `iproute2`, and `openssh-client`.
+`hping3`, `iproute2`, and `openssh-client`. It runs Deadmon under `tini` as
+PID 1 to reap orphaned child processes and forward signals.
 
 The published Docker Hub image is available as `xorrkaz/deadmon`.
 
