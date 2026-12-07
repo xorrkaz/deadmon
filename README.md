@@ -59,6 +59,7 @@ alerts:
   enabled: true
   threshold: 3
   clear_threshold: 2
+  loss_threshold_percent: 20
   channels:
     - name: slack-noc
       type: slack
@@ -72,10 +73,12 @@ alerts:
       webhook_url_env: WEBEX_WEBHOOK_URL
 ```
 
-An active alert fires after `threshold` consecutive failures. A cleared alert
-fires after `clear_threshold` consecutive successes. Groups can override alert
-thresholds and channels, and individual targets can suppress inherited alert
-delivery with `alerts: false`.
+An active alert fires after `threshold` consecutive failures or when packet
+loss reaches `loss_threshold_percent` in the latest 30 probes (20% by default).
+The percentage trigger starts after 30 probes have been collected.
+A cleared alert fires after `clear_threshold` consecutive successes. Groups can
+override alert thresholds and channels, and individual targets can suppress
+inherited alert delivery with `alerts: false`.
 
 Optionally protect the dashboard and API with HTTP Basic authentication. Read
 the password from an environment variable to keep it out of the config file:

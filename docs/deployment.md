@@ -264,6 +264,7 @@ alerts:
   enabled: true
   threshold: 3
   clear_threshold: 2
+  loss_threshold_percent: 20
   channels:
     - name: slack-noc
       type: slack
@@ -271,9 +272,10 @@ alerts:
       webhook_url_env: SLACK_WEBHOOK_URL
 ```
 
-An active notification is sent after `threshold` consecutive failed probes. A
-cleared notification is sent after `clear_threshold` consecutive successful
-probes.
+An active notification is sent after `threshold` consecutive failed probes or
+when packet loss reaches `loss_threshold_percent` over the latest 30 probes
+(20% by default). A cleared notification is sent after `clear_threshold`
+consecutive successful probes.
 
 ## Authentication
 

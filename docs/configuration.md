@@ -28,6 +28,7 @@ alerts:
   enabled: true
   threshold: 3
   clear_threshold: 2
+  loss_threshold_percent: 20
   channels: []
 
 groups:
@@ -77,6 +78,9 @@ Latency thresholds are resolved in this order:
 - `enabled`: global alert delivery switch.
 - `threshold`: consecutive failures required for an active alert.
 - `clear_threshold`: consecutive successes required for a cleared alert.
+- `loss_threshold_percent`: packet-loss percentage required over the latest 30
+  probes to activate an alert, once 30 probes have been collected. Defaults to
+  `20`; `0` disables this trigger.
 - `channels`: Slack or Webex webhook channels.
 
 Slack:
@@ -136,6 +140,7 @@ alerts:
   enabled: true
   threshold: 3
   clear_threshold: 2
+  loss_threshold_percent: 20
   channels:
     - name: noc-slack
       type: slack
@@ -148,6 +153,7 @@ groups:
     alerts:
       threshold: 2
       clear_threshold: 3
+      loss_threshold_percent: 15
       channels:
         - name: wan-webex
           type: webex
@@ -188,7 +194,7 @@ Group-level latency thresholds are optional:
 - `latency_warning_ms`: high-latency warning threshold for targets in the group.
 - `latency_critical_ms`: critical-latency threshold for targets in the group.
 - `alerts`: optional alert override for the group. Supports `enabled`,
-  `threshold`, `clear_threshold`, and `channels`.
+  `threshold`, `clear_threshold`, `loss_threshold_percent`, and `channels`.
 
 ## Target Fields
 
@@ -212,8 +218,9 @@ Optional fields:
 - `latency_critical_ms`: target-specific critical-latency threshold.
 
 Latency thresholds only classify successful probes. Lost probes are tracked
-separately as reachability failures and are the only condition that contributes
-to active and cleared alert thresholds.
+separately as reachability failures and contribute to active and cleared alert
+thresholds either as consecutive failures or as percentage loss over the latest
+30 probes (after 30 probes have been collected).
 
 Deadmon preserves target history and alert counters across config reloads by
 matching stable target identity, not address. The identity is the group id plus

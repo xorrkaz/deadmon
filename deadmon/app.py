@@ -33,6 +33,7 @@ PING_FAILED = "failed"
 PING_TIMEOUT = "timeout"
 PING_SSH_FAILED = "ssh_failed"
 DEFAULT_SNMPPING = "bundled"
+LOSS_THRESHOLD_WINDOW = 30
 LOGGER = logging.getLogger("deadmon")
 
 SECRET_KEYS = {"password", "community", "key", "webhook_url"}
@@ -49,7 +50,7 @@ APP_KEYS = {
     "retain_results",
     "authentication",
 }
-ALERT_KEYS = {"enabled", "threshold", "clear_threshold", "channels"}
+ALERT_KEYS = {"enabled", "threshold", "clear_threshold", "loss_threshold_percent", "channels"}
 AUTHENTICATION_KEYS = {"username", "password", "password_env"}
 ALERT_CHANNEL_KEYS = {
     "name",
@@ -168,6 +169,7 @@ class AlertConfig:
     enabled: bool = True
     threshold: int = 3
     clear_threshold: int = 2
+    loss_threshold_percent: float = 20.0
     channels: list[AlertChannel] = field(default_factory=list)
 
 
@@ -183,6 +185,7 @@ class AlertOverride:
     enabled: bool | None = None
     threshold: int | None = None
     clear_threshold: int | None = None
+    loss_threshold_percent: float | None = None
     channels: list[AlertChannel] | None = None
 
 
@@ -220,6 +223,8 @@ class AlertTransition:
     status: str
     threshold: int
     clear_threshold: int
+    loss_threshold_percent: float
+    window_loss_rate: float
     consecutive_down: int
     consecutive_up: int
     latest_rtt_ms: float
@@ -260,6 +265,7 @@ class TargetState:
         self.ttl: int | None = None
         self.sent = 0
         self.loss = 0
+        self.loss_window: deque[bool] = deque(maxlen=LOSS_THRESHOLD_WINDOW)
         self.consecutive_down = 0
         self.consecutive_up = 0
         self.last_message = "waiting for first probe"
@@ -287,6 +293,12 @@ class TargetState:
         return self.loss / self.sent * 100.0
 
     @property
+    def window_loss_rate(self) -> float:
+        if not self.loss_window:
+            return 0.0
+        return sum(not success for success in self.loss_window) / len(self.loss_window) * 100.0
+
+    @property
     def status(self) -> str:
         if self.up is None:
             return "pending"
@@ -302,6 +314,7 @@ class TargetState:
         alert_threshold: int,
         clear_threshold: int,
         rtt_scale_ms: int,
+        loss_threshold_percent: float = 20.0,
     ) -> AlertTransition | None:
         previous_up = self.up
         self.up = result.success
@@ -332,6 +345,13 @@ class TargetState:
             self.consecutive_up = 0
             self.loss += 1
 
+        self.loss_window.append(result.success)
+        percentage_trigger = (
+            not result.success
+            and len(self.loss_window) == LOSS_THRESHOLD_WINDOW
+            and loss_threshold_percent > 0
+            and self.window_loss_rate >= loss_threshold_percent
+        )
         self.history.append(
             {
                 "success": result.success,
@@ -344,7 +364,7 @@ class TargetState:
             }
         )
 
-        if not self.alert_active and self.consecutive_down >= alert_threshold:
+        if not self.alert_active and (self.consecutive_down >= alert_threshold or percentage_trigger):
             self.alert_active = True
             self.alert_since = result.checked_at
             return self._transition(
@@ -352,6 +372,7 @@ class TargetState:
                 result.checked_at,
                 alert_threshold=alert_threshold,
                 clear_threshold=clear_threshold,
+                loss_threshold_percent=loss_threshold_percent,
             )
 
         if self.alert_active and self.consecutive_up >= clear_threshold:
@@ -362,6 +383,7 @@ class TargetState:
                 result.checked_at,
                 alert_threshold=alert_threshold,
                 clear_threshold=clear_threshold,
+                loss_threshold_percent=loss_threshold_percent,
             )
 
         return None
@@ -372,6 +394,7 @@ class TargetState:
         happened_at: datetime,
         alert_threshold: int,
         clear_threshold: int,
+        loss_threshold_percent: float,
     ) -> AlertTransition:
         return AlertTransition(
             action=action,
@@ -385,6 +408,8 @@ class TargetState:
             status=self.status,
             threshold=alert_threshold,
             clear_threshold=clear_threshold,
+            loss_threshold_percent=loss_threshold_percent,
+            window_loss_rate=self.window_loss_rate,
             consecutive_down=self.consecutive_down,
             consecutive_up=self.consecutive_up,
             latest_rtt_ms=self.latest_rtt_ms,
@@ -701,9 +726,16 @@ class AlertManager:
             slack_field("Failure streak", str(transition.consecutive_down)),
             slack_field("Recovery streak", str(transition.consecutive_up)),
             slack_field("Loss", f"{transition.loss_rate:.1f}% over {transition.sent} probes"),
+            slack_field(
+                "Recent loss",
+                f"{transition.window_loss_rate:.1f}% over {min(LOSS_THRESHOLD_WINDOW, transition.sent)} probes",
+            ),
             slack_field("Latest RTT", format_ms(transition.latest_rtt_ms)),
             slack_field("Average RTT", format_ms(transition.avg_rtt_ms)),
-            slack_field("Alert threshold", f"{transition.threshold} failures"),
+            slack_field(
+                "Alert threshold",
+                f"{transition.threshold} failures or {transition.loss_threshold_percent:g}% over {LOSS_THRESHOLD_WINDOW} probes",
+            ),
             slack_field("Clear threshold", f"{transition.clear_threshold} successes"),
             slack_field(
                 "Last result",
@@ -766,7 +798,10 @@ class AlertManager:
             f"- **Loss:** `{transition.loss_rate:.1f}%` over `{transition.sent}` probes",
             f"- **Latest RTT:** `{format_ms(transition.latest_rtt_ms)}`",
             f"- **Average RTT:** `{format_ms(transition.avg_rtt_ms)}`",
-            f"- **Thresholds:** `{transition.threshold}` failures / `{transition.clear_threshold}` successes",
+            f"- **Thresholds:** `{transition.threshold}` failures or "
+            f"`{transition.loss_threshold_percent:g}%` loss over `{LOSS_THRESHOLD_WINDOW}` probes / "
+            f"`{transition.clear_threshold}` successes to clear",
+            f"- **Recent loss:** `{transition.window_loss_rate:.1f}%` over `{min(LOSS_THRESHOLD_WINDOW, transition.sent)}` probes",
             f"- **Last result:** `{transition.last_message or transition.last_code}`",
             f"- **Checked:** `{isoformat(transition.happened_at)}`",
         ]
@@ -864,6 +899,7 @@ class MonitorService:
                     alert_threshold=alert_config.threshold,
                     clear_threshold=alert_config.clear_threshold,
                     rtt_scale_ms=active_config.rtt_scale_ms,
+                    loss_threshold_percent=alert_config.loss_threshold_percent,
                 )
                 if transition:
                     transitions.append((transition, alert_config))
@@ -1261,6 +1297,10 @@ def normalize_alerts(raw_alerts: Any) -> AlertConfig:
         enabled=as_bool(raw_alerts.get("enabled", True)),
         threshold=max(1, as_int(raw_alerts.get("threshold", 3))),
         clear_threshold=max(1, as_int(raw_alerts.get("clear_threshold", 2))),
+        loss_threshold_percent=normalize_loss_threshold_percent(
+            raw_alerts.get("loss_threshold_percent", 20.0),
+            "alerts",
+        ),
         channels=normalize_alert_channels(raw_alerts.get("channels", []), "alert"),
     )
 
@@ -1312,6 +1352,11 @@ def normalize_alert_override(raw_alerts: Any, context: str) -> AlertOverride:
         enabled=optional_bool(raw_alerts.get("enabled")),
         threshold=optional_int(raw_alerts.get("threshold")),
         clear_threshold=optional_int(raw_alerts.get("clear_threshold")),
+        loss_threshold_percent=(
+            None
+            if raw_alerts.get("loss_threshold_percent") is None
+            else normalize_loss_threshold_percent(raw_alerts["loss_threshold_percent"], context)
+        ),
         channels=channels,
     )
 
@@ -1612,6 +1657,7 @@ def effective_alert_config(target: TargetConfig, config: DeadmonConfig) -> Alert
         enabled=group_alerts.enabled if target.alerts is None else target.alerts,
         threshold=group_alerts.threshold,
         clear_threshold=group_alerts.clear_threshold,
+        loss_threshold_percent=group_alerts.loss_threshold_percent,
         channels=group_alerts.channels,
     )
 
@@ -1626,6 +1672,9 @@ def effective_group_alert_config(group: GroupConfig | None, config: DeadmonConfi
         enabled=base.enabled if override.enabled is None else override.enabled,
         threshold=max(1, override.threshold or base.threshold),
         clear_threshold=max(1, override.clear_threshold or base.clear_threshold),
+        loss_threshold_percent=(
+            base.loss_threshold_percent if override.loss_threshold_percent is None else override.loss_threshold_percent
+        ),
         channels=base.channels if override.channels is None else override.channels,
     )
 
@@ -1849,6 +1898,7 @@ def public_alert_config(alerts: AlertConfig) -> dict[str, Any]:
         "enabled": alerts.enabled,
         "threshold": alerts.threshold,
         "clear_threshold": alerts.clear_threshold,
+        "loss_threshold_percent": alerts.loss_threshold_percent,
         "channels": [
             {
                 "name": channel.name,
@@ -1950,6 +2000,13 @@ def as_float(value: Any) -> float:
         return float(value)
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"expected number, got {value!r}") from exc
+
+
+def normalize_loss_threshold_percent(value: Any, context: str) -> float:
+    threshold = as_float(value)
+    if not 0 <= threshold <= 100:
+        raise ConfigError(f"{context}.loss_threshold_percent must be between 0 and 100")
+    return threshold
 
 
 def as_int(value: Any) -> int:

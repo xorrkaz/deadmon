@@ -108,7 +108,8 @@ when the webhook supports it. They can also set `icon_emoji`, such as
 
 Two transitions generate notifications:
 
-- `active`: sent after `alerts.threshold` consecutive failed probes.
+- `active`: sent after `alerts.threshold` consecutive failed probes or when
+  packet loss reaches `alerts.loss_threshold_percent` over the latest 30 probes.
 - `cleared`: sent after `alerts.clear_threshold` consecutive successful probes
   while an alert is active.
 
@@ -120,6 +121,7 @@ groups:
     alerts:
       threshold: 2
       clear_threshold: 3
+      loss_threshold_percent: 15
       channels:
         - name: wan-webex
           type: webex
